@@ -111,9 +111,17 @@ fn ffprobe(tools: &Toolchain, path: &Path, size: u64) -> Result<MediaInfo, Engin
     };
     // Stream groups (needed for HEIC/AVIF tile grids) arrived in FFmpeg 7; older ffprobe
     // rejects the option, so retry without it.
-    let json = match run(true) {
+    let (result, old) = match run(true) {
         Err(EngineError::ToolFailed { message, .. }) if message.contains("show_stream_groups") => {
-            run(false)?
+            (run(false), true)
+        }
+        other => (other, false),
+    };
+    let json = match result {
+        Err(EngineError::ToolFailed { .. }) if old && crate::heif::has_heif_brand(path) => {
+            return Err(EngineError::NotMedia {
+                message: crate::heif::OLD_FFMPEG.to_owned(),
+            });
         }
         Err(EngineError::ToolFailed { message, .. }) => {
             // ffprobe prefixes errors with the input URL; the caller already knows the path.

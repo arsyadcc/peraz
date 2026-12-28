@@ -11,6 +11,15 @@ between alpha versions.
 
 ## [Unreleased]
 
+### Fixed
+
+- AVIF pictures are read with FFmpeg 6, the version in Ubuntu 24.04. They
+  failed with `Failed to set value '-i' for option 'show_stream_groups'`. What such an FFmpeg
+  cannot read (HEIC, and AVIF with transparency or tiles) now fails with a message that says to
+  use FFmpeg 7 or later, and transparency is never dropped silently.
+- With FFmpeg 6, a file that is not a media file fails with the reason
+  `cannot_decode` in `--json` output, as with newer versions. It was `other`.
+
 ## [0.8.0] - 2026-11-19
 
 ### Added
