@@ -111,9 +111,17 @@ fn ffprobe(tools: &Toolchain, path: &Path, size: u64) -> Result<MediaInfo, Engin
     };
     // Stream groups (needed for HEIC/AVIF tile grids) arrived in FFmpeg 7; older ffprobe
     // rejects the option, so retry without it.
-    let json = match run(true) {
+    let (result, old) = match run(true) {
         Err(EngineError::ToolFailed { message, .. }) if message.contains("show_stream_groups") => {
-            run(false)?
+            (run(false), true)
+        }
+        other => (other, false),
+    };
+    let json = match result {
+        Err(EngineError::ToolFailed { .. }) if old && crate::heif::has_heif_brand(path) => {
+            return Err(EngineError::NotMedia {
+                message: crate::heif::OLD_FFMPEG.to_owned(),
+            });
         }
         Err(EngineError::ToolFailed { message, .. }) => {
             // ffprobe prefixes errors with the input URL; the caller already knows the path.
@@ -200,12 +208,19 @@ fn parse_frame_timing(text: &str) -> Option<(f64, u64)> {
 /// Converts `ffprobe -print_format json -show_format -show_streams [-show_stream_groups]`
 /// output into [`MediaInfo`]. `size_bytes` is the file size measured by the caller.
 pub fn parse_probe_json(json: &str, size_bytes: u64) -> Result<MediaInfo, serde_json::Error> {
-    let raw: Raw = serde_json::from_str(json)?;
-    let container = raw
+    let mut raw: Raw = serde_json::from_str(json)?;
+    let mut container = raw
         .format
         .as_ref()
         .map(|f| f.format_name.clone())
         .unwrap_or_default();
+    if container == "jpeg_mpf" {
+        // From FFmpeg 9.1 on, a JPEG with more pictures after the first (an HDR gain map, a
+        // preview) has a demuxer of its own, with a stream for each. It is still the JPEG that
+        // every other program shows: its first picture.
+        "jpeg_pipe".clone_into(&mut container);
+        raw.streams.truncate(1);
+    }
 
     let tile_grid = raw
         .stream_groups
@@ -816,6 +831,26 @@ fn classify_head(head: &[u8]) -> Option<MediaKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_jpeg_with_a_gain_map_is_a_still_jpeg() {
+        // What ffprobe 9.1 says about an iPhone's HDR photo, shortened.
+        let json = r#"{
+            "streams": [
+                {"codec_type": "video", "codec_name": "mjpeg", "width": 400, "height": 300,
+                 "pix_fmt": "yuvj420p", "avg_frame_rate": "25/1"},
+                {"codec_type": "video", "codec_name": "mjpeg", "width": 200, "height": 150,
+                 "pix_fmt": "gray", "avg_frame_rate": "25/1"}
+            ],
+            "format": {"format_name": "jpeg_mpf"}
+        }"#;
+        let info = parse_probe_json(json, 1000).unwrap();
+        assert_eq!(info.kind, MediaKind::Image);
+        assert_eq!(info.container, "jpeg_pipe");
+        let video = info.video.unwrap();
+        assert_eq!((video.width, video.height), (400, 300));
+        assert_eq!((video.alpha, video.frame_rate), (Alpha::Absent, None));
+    }
 
     #[test]
     fn frame_timing_is_the_end_of_the_last_frame() {

@@ -808,6 +808,37 @@ fn avif_keeps_the_color_profile_instead_of_converting_to_srgb() {
 }
 
 #[test]
+fn avif_transparency_is_read_or_refused_but_never_dropped() {
+    let Some(env) = setup("avif-alpha") else {
+        return;
+    };
+    let output = env.out.join("alpha.avif");
+    let mut job = job(
+        env.fixtures.join("image-alpha.png"),
+        output.clone(),
+        Quality::Balanced,
+    );
+    job.recipe.image.format = ImageFormat::Avif;
+    let report = compress(
+        Some(&env.tools),
+        &env.caps,
+        &job,
+        &mut no_progress,
+        &NOT_CANCELLED,
+    );
+    assert!(
+        matches!(report.outcome, Outcome::Compressed { .. }),
+        "{:?}",
+        report.outcome
+    );
+    match peraz_engine::heif::decode(&env.tools, &output) {
+        Ok(decoded) => assert!(decoded.image.to_rgba8().pixels().any(|p| p[3] == 0)),
+        // FFmpeg before version 7 shows only the opaque main picture.
+        Err(message) => assert!(message.contains("FFmpeg 7 or later"), "{message}"),
+    }
+}
+
+#[test]
 fn makes_a_gif_from_a_video_range() {
     let Some(env) = setup("vgif") else { return };
     let output = env.out.join("clip.gif");

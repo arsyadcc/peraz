@@ -170,24 +170,48 @@ fn decode_item(
         .map_err(|e| format!("cannot read the decoded picture: {e}"))
 }
 
+/// Why a picture that a newer FFmpeg reads cannot be read with this one.
+pub(crate) const OLD_FFMPEG: &str = "this FFmpeg is too old for this picture: HEIC, and AVIF with \
+     transparency or tiles, need FFmpeg 7 or later (`peraz ffmpeg install` downloads one)";
+
+/// Whether the file says it is a HEIC, AVIF, or other HEIF picture (its main brand).
+pub(crate) fn has_heif_brand(path: &Path) -> bool {
+    use std::io::Read as _;
+    let mut head = [0u8; 12];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut head))
+        .is_ok()
+        && &head[4..8] == b"ftyp"
+        && matches!(
+            &head[8..],
+            b"heic" | b"heix" | b"heim" | b"heis" | b"mif1" | b"avif"
+        )
+}
+
 /// What `ffprobe` says about the pictures in a HEIF file.
 fn probe_items(tools: &Toolchain, url: &std::ffi::OsStr) -> Result<Probe, String> {
-    let mut cmd = command(&tools.ffprobe);
-    cmd.args([
-        "-v",
-        "error",
-        "-print_format",
-        "json",
-        "-show_streams",
-        "-show_stream_groups",
-        "-i",
-    ])
-    .arg(url);
-    let output = cmd
-        .output()
-        .map_err(|e| format!("could not run {}: {e}", tools.ffprobe.display()))?;
-    let json = check("ffprobe", output).map_err(|e| e.to_string())?;
-    serde_json::from_str(&json).map_err(|e| format!("unexpected ffprobe output: {e}"))
+    let run = |with_groups: bool| {
+        let mut cmd = command(&tools.ffprobe);
+        cmd.args(["-v", "error", "-print_format", "json", "-show_streams"]);
+        if with_groups {
+            cmd.arg("-show_stream_groups");
+        }
+        let output = cmd
+            .arg("-i")
+            .arg(url)
+            .output()
+            .map_err(|e| format!("could not run {}: {e}", tools.ffprobe.display()))?;
+        check("ffprobe", output).map_err(|e| e.to_string())
+    };
+    // Before FFmpeg 7, ffprobe has no stream groups and rejects the option.
+    let (json, only_primary) = match run(true) {
+        Err(message) if message.contains("show_stream_groups") => (run(false)?, true),
+        other => (other?, false),
+    };
+    let mut probe: Probe =
+        serde_json::from_str(&json).map_err(|e| format!("unexpected ffprobe output: {e}"))?;
+    probe.only_primary = only_primary;
+    Ok(probe)
 }
 
 fn file_url(path: &Path) -> Result<std::ffi::OsString, String> {
@@ -203,6 +227,10 @@ struct Probe {
     streams: Vec<ProbeStream>,
     #[serde(default)]
     stream_groups: Vec<ProbeGroup>,
+    /// FFmpeg before version 7: it shows at most the main picture, and leaves out the others
+    /// (transparency, a gain map) without a word.
+    #[serde(skip)]
+    only_primary: bool,
 }
 
 #[derive(Deserialize)]
@@ -301,12 +329,19 @@ fn picture_filter(
     properties: &Properties,
 ) -> Result<(String, bool), String> {
     let probe = probe_items(tools, url)?;
-    let (color, size) = item_filter(&probe, properties.primary, "color")
-        .or_else(|| fallback_filter(&probe, "color"))
-        .ok_or("the file contains no picture")?;
+    let (color, size) = match item_filter(&probe, properties.primary, "color") {
+        Some(found) => found,
+        // A guess could be a single tile.
+        None if probe.only_primary => return Err(OLD_FFMPEG.to_owned()),
+        None => fallback_filter(&probe, "color").ok_or("the file contains no picture")?,
+    };
     let alpha = properties
         .alpha
         .and_then(|item| item_filter(&probe, Some(item), "alpha"));
+    if alpha.is_none() && properties.alpha.is_some() && probe.only_primary {
+        // Never drop the transparency silently.
+        return Err(OLD_FFMPEG.to_owned());
+    }
     if let Some((alpha, _)) = alpha {
         // The alpha plane may be stored at another size, and with limited-range values.
         return Ok((

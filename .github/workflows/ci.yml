@@ -46,9 +46,14 @@ jobs:
       - run: cargo test --workspace --locked
 
   integration:
-    name: integration (ubuntu, system FFmpeg)
-    runs-on: ubuntu-latest
+    name: integration (${{ matrix.os }}, system FFmpeg)
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Ubuntu 24.04 has FFmpeg 6, which describes HEIC and AVIF files differently.
+        os: [ubuntu-latest, ubuntu-24.04]
     env:
       DEBIAN_FRONTEND: noninteractive
     steps:
