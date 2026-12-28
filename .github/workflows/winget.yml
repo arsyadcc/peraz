@@ -90,7 +90,9 @@ jobs:
         run: |
           curl -fsSLo wingetcreate.exe \
             https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe
-          ./wingetcreate.exe submit --help
+          # Its help exits with an error code, so look for the options used below instead.
+          help=$(./wingetcreate.exe submit --help 2>&1 || true)
+          grep -q -- --prtitle <<< "$help" && grep -q -- --no-open <<< "$help"
       - name: Send to winget-pkgs
         if: env.SUBMIT == 'true'
         env:
