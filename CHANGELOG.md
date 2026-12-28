@@ -13,6 +13,8 @@ between alpha versions.
 
 ### Fixed
 
+- HDR photos in JPEG (Ultra HDR and what iPhones write) are pictures again with FFmpeg 9.1.
+  It reads such a JPEG in a new way, which Peraz took for a video.
 - AVIF pictures are read with FFmpeg 6, the version in Ubuntu 24.04. They
   failed with `Failed to set value '-i' for option 'show_stream_groups'`. What such an FFmpeg
   cannot read (HEIC, and AVIF with transparency or tiles) now fails with a message that says to
