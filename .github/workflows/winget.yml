@@ -85,6 +85,12 @@ jobs:
           if ($found -notlike "*$env:VERSION*") { throw "Expected Peraz $env:VERSION" }
           peraz doctor
           winget uninstall --manifest $env:DIR --disable-interactivity
+      # Also when nothing is sent, so that a broken download shows before a release.
+      - name: Get wingetcreate
+        run: |
+          curl -fsSLo wingetcreate.exe \
+            https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe
+          ./wingetcreate.exe submit --help
       - name: Send to winget-pkgs
         if: env.SUBMIT == 'true'
         env:
@@ -110,7 +116,5 @@ jobs:
             echo "winget-pkgs already has Peraz $VERSION."
             exit 0
           fi
-          curl -fsSLo wingetcreate.exe \
-            https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe
           ./wingetcreate.exe submit --no-open \
             --prtitle "New version: Arsyadcc.Peraz version $VERSION" "$DIR"
