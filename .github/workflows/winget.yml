@@ -1,0 +1,111 @@
+# Sends each new stable version to microsoft/winget-pkgs, once the Release workflow has published
+# it. The manifests come from packaging/winget/manifests.sh, and are first checked here on Windows:
+# `winget validate`, then installing Peraz from them, running it, and uninstalling it.
+# - Nothing is sent while Arsyadcc.Peraz is not in winget-pkgs yet (the first version goes in by
+#   hand), nor without the WINGET_TOKEN secret: a classic token with the `public_repo` scope
+#   (wingetcreate does not take fine-grained ones), of the account with the winget-pkgs fork.
+# - By hand, it checks the manifests of a published tag, and sends them only when asked.
+# - On pull requests that change the manifests, it checks those of the latest stable version.
+name: winget
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Peraz release tag, for example v0.8.0
+        required: true
+      submit:
+        description: Open the pull request in microsoft/winget-pkgs (otherwise only check)
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - packaging/winget/**
+      - .github/workflows/winget.yml
+
+permissions:
+  contents: read
+
+jobs:
+  winget:
+    # Release also runs on pull requests, where it publishes nothing. Alpha and beta versions stay
+    # off winget.
+    if: >-
+      ${{ github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+      && !contains(github.event.workflow_run.head_branch, '-')) }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+      SUBMIT: ${{ github.event_name == 'workflow_run' || inputs.submit || false }}
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Write the manifests
+        id: manifests
+        run: |
+          if [[ -z $TAG ]]; then
+            TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              -q '[.[].tag_name | select(test("^v[0-9.]+$"))][0]')
+          fi
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a stable release tag: $TAG" >&2; exit 1; }
+          dir=$(packaging/winget/manifests.sh "$TAG" winget)
+          tail -n +1 "$dir"/*
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+      - name: Validate, install, run, uninstall
+        shell: pwsh
+        env:
+          DIR: ${{ steps.manifests.outputs.dir }}
+          VERSION: ${{ steps.manifests.outputs.version }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          winget --version
+          winget validate --manifest $env:DIR --disable-interactivity
+          winget settings --enable LocalManifestFiles
+          winget install --manifest $env:DIR --accept-package-agreements --accept-source-agreements --disable-interactivity
+          # The installer changes PATH in the registry, which this shell does not see.
+          $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'User')
+          $found = peraz --version
+          $found
+          if ($found -notlike "*$env:VERSION*") { throw "Expected Peraz $env:VERSION" }
+          peraz doctor
+          winget uninstall --manifest $env:DIR --disable-interactivity
+      - name: Send to winget-pkgs
+        if: env.SUBMIT == 'true'
+        env:
+          DIR: ${{ steps.manifests.outputs.dir }}
+          VERSION: ${{ steps.manifests.outputs.version }}
+          # wingetcreate reads the token from this variable.
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [[ -z $WINGET_CREATE_GITHUB_TOKEN ]]; then
+            echo "::warning::The WINGET_TOKEN secret is not set: Peraz $VERSION was not sent to winget."
+            exit 0
+          fi
+          package=repos/microsoft/winget-pkgs/contents/manifests/a/Arsyadcc/Peraz
+          if ! versions=$(gh api "$package" -q '.[].name' 2>error.txt); then
+            if grep -q 'HTTP 404' error.txt; then
+              echo "::warning::Arsyadcc.Peraz is not in winget-pkgs yet: Peraz $VERSION was not sent."
+              exit 0
+            fi
+            cat error.txt >&2
+            exit 1
+          fi
+          if grep -qxF "$VERSION" <<< "$versions"; then
+            echo "winget-pkgs already has Peraz $VERSION."
+            exit 0
+          fi
+          curl -fsSLo wingetcreate.exe \
+            https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe
+          ./wingetcreate.exe submit --no-open \
+            --prtitle "New version: Arsyadcc.Peraz version $VERSION" "$DIR"
