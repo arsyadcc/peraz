@@ -20,6 +20,11 @@ between alpha versions.
 - With FFmpeg 6, a file that is not a media file fails with the reason
   `cannot_decode` in `--json` output, as with newer versions. It was `other`.
 
+### Security
+
+- `serde_json` is updated to 1.0.157, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650, and
+  RUSTSEC-2026-0659.
+
 ## [0.8.0] - 2026-11-19
 
 ### Added
