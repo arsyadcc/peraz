@@ -278,6 +278,14 @@ fn heic_carries_metadata_both_ways() {
     assert_eq!(kept.exif, Some(exif(1)));
     assert_eq!(kept.xmp.as_deref(), Some(XMP));
 
+    // FFmpeg before version 7 writes the pictures of a HEIC but cannot read one back.
+    if let Err(e) = peraz_engine::probe::probe(&tools, &heic) {
+        assert!(e.to_string().contains("FFmpeg 7 or later"), "{e}");
+        assert_eq!(e.fail_reason(), peraz_core::FailReason::CannotDecode);
+        eprintln!("skipped: this FFmpeg cannot read HEIC");
+        return;
+    }
+
     let jpeg = dir.0.join("back.jpg");
     run(
         Some(&tools),
