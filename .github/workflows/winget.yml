@@ -70,7 +70,12 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           winget --version
+          # 0x8A150028 means valid, with warnings: this winget warns about the schema header of the
+          # newer manifest version that winget-pkgs accepts.
+          $PSNativeCommandUseErrorActionPreference = $false
           winget validate --manifest $env:DIR --disable-interactivity
+          if ($LASTEXITCODE -notin 0, 0x8A150028) { throw "winget validate failed: $LASTEXITCODE" }
+          $PSNativeCommandUseErrorActionPreference = $true
           winget settings --enable LocalManifestFiles
           winget install --manifest $env:DIR --accept-package-agreements --accept-source-agreements --disable-interactivity
           # The installer changes PATH in the registry, which this shell does not see.
