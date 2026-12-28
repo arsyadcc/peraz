@@ -23,7 +23,8 @@ between alpha versions.
 ### Security
 
 - `serde_json` is updated to 1.0.157, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650, and
-  RUSTSEC-2026-0659.
+  RUSTSEC-2026-0659. `serde` is updated to 1.0.230, because 1.0.229 was withdrawn from
+  crates.io.
 
 ## [0.8.0] - 2026-11-19
 
